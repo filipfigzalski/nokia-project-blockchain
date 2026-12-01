@@ -1,0 +1,26 @@
+[project]
+name = "nokia-project-blockchain"
+version = "0.1.0"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "black>=26.10.1",
+    "ruff>=0.17.6",
+    "ty>=0.0.110",
+]
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "CPY001", # missing copyright notice
+    "D100",   # missing module docstring
+    "D101",   # missing class docstring
+    "D105",   # missing magic method docstring
+    "D107",   # missing __init__ docstring
+    "EM102",  # exception f-string
+    "TRY003", # message outside exception class
+    "S311",   # rng not for cryptographic purposes
+]
