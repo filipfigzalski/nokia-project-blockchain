@@ -1,71 +1,121 @@
 # nokia-project-blockchain
 
-## 1. Records
+## Personal Data Registry on a Blockchain – Specification
 
-The registry uses two kinds of record.
+Backlog item 3 (Sprint 2). This document defines how a registry of personal data (births, address changes, marriages, deaths) is stored and changed in a blockchain database. It is a concept-level specification, not an implementation.
 
-| record_id | Current value (world state) |
+## 1. Principles
+
+- **Events, not records.** The chain stores only changes. The current data of a person is rebuilt by replaying all events in chain order.
+- **Append-only.** Nothing is overwritten or deleted. Mistakes are fixed by a new correction event.
+- **Signer per event type.** Each event type has a fixed set of allowed signers, so, for example, only a hospital or registry office can record a death.
+- **Payload-agnostic engine.** Hashing, signatures, blocks and chain links do not depend on the payload. Registry rules are a separate validation layer.
+
+## 2. Records
+
+| record_id | Current value |
 | --- | --- |
-| `person/<uuid>` | name, birth date, birth place, parents, address, person_pubkey, death date |
-| `marriage/<uuid>` | the two person ids, marriage date, status (married / divorced), divorce date |
+| `person/<uuid>` | name, birth date, birth place, parents, address, person_pubkey, death date, closed |
+| `marriage/<uuid>` | spouse ids, marriage date, status (married / divorced), divorce date |
+| `authority/<pubkey>` | role (hospital, registry_office, court), active |
 
-Marital status lives in a separate `marriage` record, so a marriage is one transaction instead of two updates that could land in different blocks.
+A marriage is its own record, so it is written in one transaction instead of two updates that could land in different blocks.
 
-## 2. Events as transactions
+## 3. Transaction
 
-Each registry event is one transaction. The `payload` holds an `event` field and only the fields that change.
-
-| Event | op | record_id | payload |
-| --- | --- | --- | --- |
-| Birth | CREATE | `person/<uuid>` | `event: birth`, name, birth date, place, parents, person_pubkey |
-| Name change | UPDATE | `person/<uuid>` | `event: name_change`, name |
-| Address change | UPDATE | `person/<uuid>` | `event: address_change`, address |
-| Death | UPDATE | `person/<uuid>` | `event: death`, death date |
-| Correction | UPDATE | `person/<uuid>` | `event: correction`, corrected fields |
-| Marriage | CREATE | `marriage/<uuid>` | spouses, date |
-| Divorce | UPDATE | `marriage/<uuid>` | `status: divorced`, date |
-
-DELETE and TRANSFER are not used. Registry records are never removed; a death closes the record instead.
-
-## 3. Who may sign
-
-The current T5 lets only the record owner change a record. That does not fit a registry: a person cannot register their own birth or death. Instead, each event has its allowed signers.
-
-| Event | Allowed signer |
+| Field | Meaning |
 | --- | --- |
-| Birth, death | hospital or registry office |
-| Address change | the person (`person_pubkey`) |
-| Name change, correction, marriage | registry office |
-| Divorce | court |
+| `tx_id` | SHA-256 (hex) of the canonical bytes of all fields except `signature` |
+| `type` | event type (section 4) |
+| `record_id` | the record the event applies to |
+| `prev_tx` | `tx_id` of the last event on this record; `null` when the record is created |
+| `payload` | JSON object with only the fields that change |
+| `signer_pubkey` | public key of the signer |
+| `timestamp` | Unix time |
+| `nonce` | integer, so two identical events get different ids |
+| `signature` | Ed25519 signature over the canonical bytes |
 
-Authorities are records too: `authority/<pubkey>` with a role (hospital, registry office, court). Only the root key, placed in the genesis block, may create or remove them. A lost `person_pubkey` is replaced by the registry office with a correction.
+- Canonical bytes: JSON, UTF-8, keys sorted, no spaces.
+- A whole transaction must be at most 4 KB. Large documents (scans, certificates) stay off-chain and are referenced by their hash.
 
-## 4. Validation rules
+## 4. Event types
 
-The generic rules T1–T7 still apply, except T5, which becomes:
-
-- **T5'** The signer is allowed for this event (section 3), and the record exists and is not closed.
-
-Registry-specific rules on top:
-
-- **R1** `event` is one of the events in section 2.
-- **R2** After a death, only a correction is accepted.
-- **R3** Marriage: both persons exist, are alive, are different, and have no active marriage.
-- **R4** Dates are not in the future, and the death date is not before the birth date.
-
-## 5. Example
-
-| Block | op | Event | Signed by |
+| type | Creates / changes | payload | Allowed signer |
 | --- | --- | --- | --- |
-| 12 | CREATE `person/a1` | birth of Anna | hospital |
-| 40 | UPDATE `person/a1` | address: Kraków | Anna |
-| 95 | CREATE `marriage/m7` | Anna and Piotr | registry office |
-| 96 | UPDATE `person/a1` | name: Anna Nowak | registry office |
-| 210 | UPDATE `person/a1` | death | hospital |
+| `BIRTH` | creates `person/<uuid>` | name, birth date, place, parents, person_pubkey, birth_certificate_hash | a parent |
+| `ADDRESS_CHANGE` | person | address | the person (`person_pubkey`) |
+| `NAME_CHANGE` | person | name | registry_office |
+| `DEATH` | person, sets closed | death date | hospital, registry_office |
+| `CORRECTION` | person | corrected fields, id of the corrected tx | registry_office |
+| `MARRIAGE` | creates `marriage/<uuid>` | spouse ids, date | registry_office |
+| `DIVORCE` | marriage | date | court |
+| `ADD_AUTHORITY` | creates `authority/<pubkey>` | role | root |
+| `REMOVE_AUTHORITY` | authority, sets inactive | none | root |
 
-## 6. Changes to the generic design and open questions
+The root public key is written in the genesis block. A lost `person_pubkey` is replaced with a `CORRECTION`.
 
-- **T5:** make authorization a pluggable rule, so the registry can use roles instead of a single owner.
-- **UPDATE payload:** the registry sends only changed fields, so the world state must merge them into the current value.
-- **Consensus:** the current design uses Proof of Work. A registry run by known institutions could use Proof of Authority instead. To decide.
-- **Privacy (GDPR):** store only hashes or encrypted payloads on-chain, as already listed in the generic design's limitations?
+**Birth and the child's key.** As in a Korean birth registration, a parent registers the birth. The parent creates the child's key pair, signs `BIRTH` with their own key, and attaches the hash of the hospital's birth certificate. The parent keeps the child's private key until the child is an adult, then hands it over.
+
+## 5. Block
+
+| Field | Meaning |
+| --- | --- |
+| `height` | 0 for the genesis block, then +1 |
+| `prev_hash` | SHA-256 of the previous block header |
+| `merkle_root` | Merkle root over the `tx_id`s of the block |
+| `timestamp` | Unix time |
+| `producer_pubkey` | the authority that produced the block |
+| `signature` | producer's signature over the header |
+
+The body is the ordered list of transactions. Changing any old event changes its block's Merkle root and every later `prev_hash`, so tampering is visible.
+
+## 6. Consensus: Proof of Authority
+
+- Only active `registry_office` authorities produce blocks.
+- They take turns: the producer for height `h` is entry `h mod n` of the authority list sorted by public key.
+- On a fork, nodes follow the longest valid chain. Transactions from the dropped block go back to the pending pool.
+
+## 7. World state
+
+Each node starts from an empty state and applies the blocks in order. For every record it keeps the current value, `head` (the last `tx_id`), and the history (all `tx_id`s, oldest first). On a chain switch the node replays the new chain.
+
+## 8. Validation rules
+
+**Transaction**
+
+1. **V1** All fields are present with the right types; size is at most 4 KB.
+2. **V2** `tx_id` equals the hash of the canonical bytes.
+3. **V3** `signature` is valid for `signer_pubkey`.
+4. **V4** `tx_id` is not already in the chain.
+5. **V5** `prev_tx` equals the record's current `head` (`null` for a new record).
+6. **V6** The signer is allowed for this `type` (section 4) and, if an authority, is active.
+7. **V7** The event makes sense for the record:
+    - a birth is signed by one of the listed parents; a creating event needs a new `record_id`;
+    - a closed person accepts only `CORRECTION`;
+    - `MARRIAGE`: both persons exist, are alive, are different, and have no active marriage;
+    - `DIVORCE`: the marriage is active;
+    - dates are not in the future, and a death date is not before the birth date.
+
+**Block**
+
+1. **B1** `prev_hash` matches the previous header.
+2. **B2** `merkle_root` matches the transactions.
+3. **B3** `producer_pubkey` is the scheduled producer and `signature` is valid.
+4. **B4** `timestamp` is later than the previous block's.
+5. **B5** Every transaction passes V1–V7, applied in order.
+
+V1–V5 and B1–B4 are generic. V6–V7 are the registry layer.
+
+## 9. Example
+
+| Block | type | record_id | Signed by |
+| --- | --- | --- | --- |
+| 12 | `BIRTH` Anna | `person/a1` | Anna's mother |
+| 40 | `ADDRESS_CHANGE` Kraków | `person/a1` | Anna |
+| 95 | `MARRIAGE` Anna and Piotr | `marriage/m7` | registry office |
+| 96 | `NAME_CHANGE` Anna Nowak | `person/a1` | registry office |
+| 210 | `DEATH` | `person/a1` | hospital |
+
+## 10. Open questions
+
+- **Read access:** can everyone read the registry, or only authority nodes?
