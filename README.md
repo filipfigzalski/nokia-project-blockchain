@@ -115,7 +115,3 @@ V1–V5 and B1–B4 are generic. V6–V7 are the registry layer.
 | 95 | `MARRIAGE` Anna and Piotr | `marriage/m7` | registry office |
 | 96 | `NAME_CHANGE` Anna Nowak | `person/a1` | registry office |
 | 210 | `DEATH` | `person/a1` | hospital |
-
-## 10. Open questions
-
-- **Read access:** can everyone read the registry, or only authority nodes?
