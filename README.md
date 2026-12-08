@@ -1,8 +1,4 @@
-# <nokia-project-blockchain>
-
-# Personal Data Registry – Mapping onto the Generic Blockchain
-
-Backlog item 3 (Sprint 2). This document maps the personal data registry onto the generic blockchain defined in [Generic Blockchain – Data Model Design](Generic%20Blockchain%20–%20Data%20Model%20Design.md). The engine's transaction and block formats stay as they are. One rule, T5, needs an extension (sections 3 and 4).
+# nokia-project-blockchain
 
 ## 1. Records
 
